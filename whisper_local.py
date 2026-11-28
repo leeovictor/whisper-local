@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import json
+import os
 import queue
 import sys
 import threading
 import time
 import tkinter as tk
+import urllib.request
 from pathlib import Path
 
 import keyboard
@@ -34,7 +37,8 @@ MODELS_DIR = Path(__file__).with_name("models")
 DEFAULT_CONFIG = {
     "hotkey": "ctrl+alt+space",
     "cancel_hotkey": "esc",
-    "model": "turbo",
+    "model": "",        # vazio = recomendado (turbo com GPU, small sem GPU)
+    "use_gpu": True,
     "language": "pt",
     "restore_clipboard_delay": 1.5,  # segundos até devolver o conteúdo anterior
 }
@@ -167,53 +171,207 @@ def paste_text(text: str, restore_delay: float) -> bool:
     return True
 
 
-# --- Janela de configuração de atalhos ----------------------------------------
+# --- Modelos -----------------------------------------------------------------
+# nome: (tamanho aproximado em MB, descrição)
+MODEL_INFO = {
+    "tiny": (75, "Muito rápido · menos preciso"),
+    "base": (142, "Rápido · precisão básica"),
+    "small": (466, "Equilibrado · bom sem GPU"),
+    "medium": (1500, "Preciso · lento sem GPU"),
+    "turbo": (1600, "Quase tão bom quanto o large, rápido"),
+    "large": (2900, "Máxima precisão · pesado"),
+}
+
+
+def recommended_model(gpu: bool) -> str:
+    return "turbo" if gpu else "small"
+
+
+def _model_url(name: str) -> str:
+    import whisper  # importado aqui: carregar o torch é lento
+    return whisper._MODELS[name]
+
+
+def model_path(name: str) -> Path:
+    return MODELS_DIR / os.path.basename(_model_url(name))
+
+
+def is_downloaded(name: str) -> bool:
+    return model_path(name).exists()
+
+
+def fmt_size(mb: float) -> str:
+    return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
+
+
+def download_model(name: str, progress, cancelled) -> bool:
+    """Baixa o modelo para models/ conferindo o SHA-256 (como o whisper faz).
+    progress(baixado, total) é chamado a cada bloco; cancelled() interrompe."""
+    url = _model_url(name)
+    expected = url.split("/")[-2]
+    dest = model_path(name)
+    tmp = dest.with_name(dest.name + ".part")
+    MODELS_DIR.mkdir(exist_ok=True)
+    sha = hashlib.sha256()
+    ok = False
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp, open(tmp, "wb") as f:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            while chunk := resp.read(1 << 20):
+                if cancelled():
+                    return False
+                f.write(chunk)
+                sha.update(chunk)
+                done += len(chunk)
+                progress(done, total)
+        if sha.hexdigest() != expected:
+            raise RuntimeError("arquivo baixado está corrompido (SHA-256 não confere)")
+        tmp.replace(dest)
+        ok = True
+        return True
+    finally:
+        if not ok and tmp.exists():
+            tmp.unlink()
+
+
+# --- Janela de configurações ---------------------------------------------------
 class SettingsWindow:
     FIELDS = (("hotkey", "Gravar / parar"), ("cancel_hotkey", "Cancelar"))
+    PANEL = "#1f2937"
+    ACCENT = "#3b82f6"
 
     def __init__(self, app: "App") -> None:
         self.app = app
         self.values = {k: app.cfg[k] for k, _ in self.FIELDS}
         self.capturing: str | None = None
+        self.downloading = False
+        self._cancel_download = False
 
         self.win = tk.Toplevel(app.root)
-        self.win.title("Atalhos")
-        self.win.configure(bg=BG, padx=14, pady=12)
+        self.win.title("Configurações")
+        self.win.configure(bg=BG, padx=16, pady=14)
         self.win.resizable(False, False)
         self.win.attributes("-topmost", True)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
 
+        # --- atalhos ---
+        self._section("Atalhos")
+        box = self._panel()
         self.labels: dict[str, tk.Label] = {}
         self.buttons: dict[str, tk.Button] = {}
         for row, (key, title) in enumerate(self.FIELDS):
-            tk.Label(self.win, text=title, fg=FG, bg=BG, font=("Segoe UI", 9, "bold"),
-                     anchor="w", width=14).grid(row=row, column=0, sticky="w", pady=4)
-            lbl = tk.Label(self.win, text=self.values[key], fg="white", bg="#1f2937",
+            tk.Label(box, text=title, fg=FG, bg=self.PANEL, font=("Segoe UI", 9),
+                     anchor="w", width=14).grid(row=row, column=0, sticky="w", pady=3)
+            lbl = tk.Label(box, text=self.values[key], fg="white", bg="#111827",
                            font=("Consolas", 10), width=20, anchor="w", padx=6, pady=3)
             lbl.grid(row=row, column=1, padx=6)
-            btn = tk.Button(self.win, text="Alterar", width=9,
-                            command=lambda k=key: self.capture(k))
+            btn = self._button(box, "Alterar", lambda k=key: self.capture(k))
             btn.grid(row=row, column=2)
             self.labels[key], self.buttons[key] = lbl, btn
 
-        self.hint = tk.Label(self.win, text="Clique em Alterar e pressione a combinação.",
-                             fg=MUTED, bg=BG, font=("Segoe UI", 8), anchor="w")
-        self.hint.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 6))
+        # --- processamento ---
+        self._section("Processamento")
+        box = self._panel()
+        self.gpu_var = tk.BooleanVar(value=bool(app.cfg.get("use_gpu", True)) and app.cuda_ok)
+        gpu_text = f"Usar GPU  ({app.gpu_name})" if app.cuda_ok else "Usar GPU  (nenhuma GPU NVIDIA compatível)"
+        self.gpu_chk = tk.Checkbutton(
+            box, text=gpu_text, variable=self.gpu_var, command=self._refresh_models,
+            fg=FG, bg=self.PANEL, selectcolor="#111827", activebackground=self.PANEL,
+            activeforeground=FG, font=("Segoe UI", 9), anchor="w",
+            state="normal" if app.cuda_ok else "disabled", disabledforeground="#6b7280")
+        self.gpu_chk.pack(anchor="w")
+        if app.cuda_ok is None:
+            self.gpu_chk.configure(text="Usar GPU  (verificando… aguarde o modelo carregar)")
+
+        # --- modelo ---
+        self._section("Modelo de transcrição")
+        box = self._panel()
+        current = app.cfg.get("model") or recommended_model(self.gpu_var.get())
+        self.model_var = tk.StringVar(value=current)
+        self.model_rows: dict[str, tuple[tk.Radiobutton, tk.Label, tk.Label]] = {}
+        for row, (name, (mb, desc)) in enumerate(MODEL_INFO.items()):
+            rb = tk.Radiobutton(
+                box, text=name, value=name, variable=self.model_var,
+                command=self._refresh_models, fg=FG, bg=self.PANEL, selectcolor="#111827",
+                activebackground=self.PANEL, activeforeground=FG,
+                font=("Segoe UI", 9, "bold"), anchor="w", width=8)
+            rb.grid(row=row, column=0, sticky="w")
+            tk.Label(box, text=desc, fg=MUTED, bg=self.PANEL, font=("Segoe UI", 9),
+                     anchor="w", width=32).grid(row=row, column=1, sticky="w")
+            tag = tk.Label(box, text="", fg="#fbbf24", bg=self.PANEL,
+                           font=("Segoe UI", 8, "bold"), anchor="w", width=13)
+            tag.grid(row=row, column=2, sticky="w")
+            status = tk.Label(box, text="", bg=self.PANEL, font=("Segoe UI", 8),
+                              anchor="e", width=8)
+            status.grid(row=row, column=3, sticky="e")
+            self.model_rows[name] = (rb, tag, status)
+
+        # barra de progresso do download
+        self.progress = tk.Canvas(self.win, height=6, bg=self.PANEL, highlightthickness=0)
+        self.progress_bar = self.progress.create_rectangle(0, 0, 0, 6, fill=self.ACCENT, width=0)
+
+        self.hint = tk.Label(self.win, text="", fg=MUTED, bg=BG, font=("Segoe UI", 8),
+                             anchor="w", justify="left", wraplength=440)
+        self.hint.pack(fill="x", pady=(10, 8))
 
         bar = tk.Frame(self.win, bg=BG)
-        bar.grid(row=3, column=0, columnspan=3, sticky="e")
-        tk.Button(bar, text="Padrão", width=9, command=self.reset).pack(side="left", padx=4)
-        tk.Button(bar, text="Cancelar", width=9, command=self.close).pack(side="left", padx=4)
-        tk.Button(bar, text="Salvar", width=9, command=self.save).pack(side="left")
+        bar.pack(fill="x")
+        self.reset_btn = self._button(bar, "Padrão", self.reset)
+        self.reset_btn.pack(side="left")
+        self.save_btn = self._button(bar, "Salvar", self.save, primary=True)
+        self.save_btn.pack(side="right")
+        self.cancel_btn = self._button(bar, "Cancelar", self.close)
+        self.cancel_btn.pack(side="right", padx=6)
 
+        self._refresh_models()
         self.win.update_idletasks()
-        x = app.root.winfo_x() - self.win.winfo_width() + app.root.winfo_width()
-        y = app.root.winfo_y() + app.root.winfo_height() + 8
-        self.win.geometry(f"+{max(x, 0)}+{y}")
+        w, h = self.win.winfo_width(), self.win.winfo_height()
+        x = min(app.root.winfo_x(), self.win.winfo_screenwidth() - w - 10)
+        y = app.root.winfo_y() - h - 40
+        if y < 10:
+            y = app.root.winfo_y() + MAIN + 10
+        self.win.geometry(f"+{max(x, 10)}+{max(y, 10)}")
         self.win.focus_force()
 
+    # widgets ------------------------------------------------------------------
+    def _section(self, title: str) -> None:
+        tk.Label(self.win, text=title, fg=FG, bg=BG, font=("Segoe UI", 10, "bold"),
+                 anchor="w").pack(fill="x", pady=(6, 4))
+
+    def _panel(self) -> tk.Frame:
+        f = tk.Frame(self.win, bg=self.PANEL, padx=10, pady=8)
+        f.pack(fill="x")
+        return f
+
+    def _button(self, parent, text, command, primary=False) -> tk.Button:
+        bg = self.ACCENT if primary else "#374151"
+        return tk.Button(parent, text=text, command=command, width=9, fg="white", bg=bg,
+                         activebackground="#2563eb" if primary else "#4b5563",
+                         activeforeground="white", relief="flat", bd=0, pady=3,
+                         font=("Segoe UI", 9), cursor="hand2")
+
+    # modelos ------------------------------------------------------------------
+    def _refresh_models(self) -> None:
+        rec = recommended_model(self.gpu_var.get())
+        for name, (rb, tag, status) in self.model_rows.items():
+            downloaded = is_downloaded(name)
+            tag.configure(text="★ recomendado" if name == rec else "")
+            status.configure(text="baixado" if downloaded else fmt_size(MODEL_INFO[name][0]),
+                             fg="#34d399" if downloaded else MUTED)
+            rb.configure(fg="#fbbf24" if name == rec else FG)
+        sel = self.model_var.get()
+        if not self.downloading:
+            if is_downloaded(sel):
+                self.hint.configure(text="", fg=MUTED)
+            else:
+                self.hint.configure(
+                    text=f"O modelo '{sel}' ainda não foi baixado ({fmt_size(MODEL_INFO[sel][0])}). "
+                         "Ele será baixado ao clicar em Salvar.", fg=MUTED)
+
+    # atalhos ------------------------------------------------------------------
     def capture(self, key: str) -> None:
-        if self.capturing:
+        if self.capturing or self.downloading:
             return
         self.capturing = key
         self.app.unregister_hotkeys()  # para não disparar a gravação enquanto captura
@@ -223,7 +381,7 @@ class SettingsWindow:
 
         def worker() -> None:
             combo = keyboard.read_hotkey(suppress=False)
-            self.app.events.put(("captured", (self, key, combo)))
+            self.app.call_soon(lambda: self.on_captured(key, combo))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -235,14 +393,21 @@ class SettingsWindow:
             b.configure(state="normal")
         self.values[key] = combo
         self.labels[key].configure(text=combo, fg="white")
-        self.hint.configure(text="Clique em Salvar para aplicar.", fg=MUTED)
 
     def reset(self) -> None:
+        if self.downloading:
+            return
         for key, _ in self.FIELDS:
             self.values[key] = DEFAULT_CONFIG[key]
             self.labels[key].configure(text=self.values[key], fg="white")
+        self.gpu_var.set(bool(self.app.cuda_ok))
+        self.model_var.set(recommended_model(self.gpu_var.get()))
+        self._refresh_models()
 
+    # salvar -------------------------------------------------------------------
     def save(self) -> None:
+        if self.downloading or self.capturing:
+            return
         hk, cancel = self.values["hotkey"], self.values["cancel_hotkey"]
         if not (valid_hotkey(hk) and valid_hotkey(cancel)):
             self.hint.configure(text="Atalho inválido.", fg="#f87171")
@@ -250,13 +415,92 @@ class SettingsWindow:
         if hk == cancel:
             self.hint.configure(text="Os dois atalhos precisam ser diferentes.", fg="#f87171")
             return
-        self.app.cfg.update(self.values)
-        save_config(self.app.cfg)
+        model = self.model_var.get()
+        if not is_downloaded(model):
+            self._start_download(model)
+            return
+        self._apply()
+
+    def _apply(self) -> None:
+        cfg = self.app.cfg
+        old = (cfg.get("model"), bool(cfg.get("use_gpu", True)))
+        cfg.update(self.values)
+        cfg["model"] = self.model_var.get()
+        if self.app.cuda_ok is not None:  # só muda a GPU se já sabemos se ela existe
+            cfg["use_gpu"] = bool(self.gpu_var.get())
+        save_config(cfg)
+        changed = old != (cfg["model"], bool(cfg.get("use_gpu", True)))
         self.close()
+        if changed:
+            self.app.reload_model()
+
+    # download -----------------------------------------------------------------
+    def _set_busy(self, busy: bool) -> None:
+        self.downloading = busy
+        state = "disabled" if busy else "normal"
+        for w in [*self.buttons.values(), self.save_btn, self.reset_btn, self.gpu_chk,
+                  *(row[0] for row in self.model_rows.values())]:
+            w.configure(state=state)
+        if not busy and not self.app.cuda_ok:
+            self.gpu_chk.configure(state="disabled")
+        self.cancel_btn.configure(text="Parar" if busy else "Cancelar")
+
+    def _start_download(self, model: str) -> None:
+        self._cancel_download = False
+        self._set_busy(True)
+        self.progress.pack(fill="x", before=self.hint, pady=(10, 0))
+        self.hint.configure(text=f"Baixando '{model}'…", fg=MUTED)
+        total_mb = MODEL_INFO[model][0]
+        last = [0.0]
+
+        def progress(done: int, total: int) -> None:
+            now = time.time()
+            if now - last[0] < 0.1 and done != total:
+                return
+            last[0] = now
+            frac = done / total if total else 0
+            text = (f"Baixando '{model}'…  {done / 1e6:.0f} de "
+                    f"{(total / 1e6) if total else total_mb:.0f} MB  ({frac:.0%})")
+            self.app.call_soon(lambda: self._show_progress(frac, text))
+
+        def worker() -> None:
+            try:
+                ok = download_model(model, progress, lambda: self._cancel_download)
+                err = None
+            except Exception as exc:
+                ok, err = False, exc
+            self.app.call_soon(lambda: self._download_done(model, ok, err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_progress(self, frac: float, text: str) -> None:
+        if not self.win.winfo_exists():
+            return
+        width = self.progress.winfo_width()
+        self.progress.coords(self.progress_bar, 0, 0, width * frac, 6)
+        self.hint.configure(text=text)
+
+    def _download_done(self, model: str, ok: bool, err: Exception | None) -> None:
+        if not self.win.winfo_exists():
+            return
+        self._set_busy(False)
+        self.progress.pack_forget()
+        self._refresh_models()
+        if ok:
+            print(f"Modelo '{model}' baixado.", flush=True)
+            self._apply()
+        elif err:
+            print(f"Erro ao baixar modelo: {err}", file=sys.stderr)
+            self.hint.configure(text=f"Erro ao baixar: {err}", fg="#f87171")
+        else:
+            self.hint.configure(text="Download interrompido.", fg=MUTED)
 
     def close(self) -> None:
         if self.capturing:
             return  # espera terminar a captura
+        if self.downloading:
+            self._cancel_download = True  # o botão vira "Parar" durante o download
+            return
         self.win.destroy()
         self.app.settings = None
         self.app.register_hotkeys()
@@ -267,11 +511,12 @@ class SettingsWindow:
 KEY = "#010203"          # cor "transparente" da janela
 KEY_RGB = (1, 2, 3)
 SS = 4                   # supersampling
-D = 52                   # diâmetro da bolinha principal
-PAD = 8                  # espaço em volta para o anel animado
+UI_SCALE = 2 / 3         # tamanho da bolinha (1 = 52 px)
+D = round(52 * UI_SCALE)  # diâmetro da bolinha principal
+PAD = round(8 * UI_SCALE)  # espaço em volta para o anel animado
 MAIN = D + 2 * PAD       # lado da imagem principal
-SIDE = 34                # faixa à esquerda para os botões pequenos
-SMALL = 26               # diâmetro dos botões pequenos
+SIDE = round(34 * UI_SCALE)  # faixa à esquerda para os botões pequenos
+SMALL = round(26 * UI_SCALE)  # diâmetro dos botões pequenos
 
 PALETTE = {
     "loading": (75, 85, 99),
@@ -317,14 +562,14 @@ def main_frame(state: str, t: float) -> Image.Image:
     r = D * SS / 2
     if state == "recording":  # anel pulsando
         grow = (0.5 - abs(t - 0.5)) * 2  # 0→1→0
-        rr = r + (2 + 4 * grow) * SS
+        rr = r + (2 + 4 * grow) * SS * UI_SCALE
         d.ellipse([c - rr, c - rr, c + rr, c + rr], fill=ACCENT["recording"])
     d.ellipse([c - r, c - r, c + r, c + r], fill=PALETTE[state])
     if state in ("busy", "loading"):  # arco girando em volta
-        rr = r + 4 * SS
+        rr = r + 4 * SS * UI_SCALE
         start = t * 360
         d.arc([c - rr, c - rr, c + rr, c + rr], start, start + 100,
-              fill=ACCENT[state], width=3 * SS)
+              fill=ACCENT[state], width=round(3 * SS * UI_SCALE))
     mic_color = (255, 255, 255) if state != "loading" else (156, 163, 175)
     _mic(d, c, c, SS * D / 52, mic_color)
     return _finish(im, MAIN)
@@ -340,7 +585,7 @@ def small_button(kind: str, hover: bool = False) -> Image.Image:
     c, k = s / 2, s * 0.2
     white = (229, 231, 235)
     if kind in ("close", "cancel"):
-        w = int(2.2 * SS)
+        w = round(2.2 * SS * UI_SCALE)
         d.line([c - k, c - k, c + k, c + k], fill=white, width=w)
         d.line([c - k, c + k, c + k, c - k], fill=white, width=w)
     elif kind == "gear":
@@ -370,6 +615,8 @@ class App:
         self._hover = False
         self._hide_job = None
         self._drag = None
+        self.cuda_ok: bool | None = None  # None = ainda não verificado
+        self.gpu_name = ""
 
         self.root = tk.Tk()
         self.root.title("Ditado")
@@ -398,10 +645,11 @@ class App:
         self.canvas.pack()
         self.main_item = self.canvas.create_image(SIDE, 0, anchor="nw",
                                                   image=self.img["loading"][0])
-        cx = SIDE // 2 + 2
+        cx = SIDE // 2 + 1
+        gap = SMALL / 2 + 2
         self.buttons = {
-            "gear": self.canvas.create_image(cx, MAIN / 2 - 15, image=self.small[("gear", False)]),
-            "close": self.canvas.create_image(cx, MAIN / 2 + 15, image=self.small[("close", False)]),
+            "gear": self.canvas.create_image(cx, MAIN / 2 - gap, image=self.small[("gear", False)]),
+            "close": self.canvas.create_image(cx, MAIN / 2 + gap, image=self.small[("close", False)]),
             "cancel": self.canvas.create_image(cx, MAIN / 2, image=self.small[("cancel", False)]),
         }
         actions = {"gear": self.open_settings, "close": self.quit, "cancel": self.cancel}
@@ -426,7 +674,7 @@ class App:
         self.register_hotkeys()
         self.render()
 
-        threading.Thread(target=self._load_model, daemon=True).start()
+        threading.Thread(target=self._load_model, args=(self.job,), daemon=True).start()
         self.root.after(50, self._poll)
 
     # atalhos ----------------------------------------------------------------
@@ -537,9 +785,8 @@ class App:
                         if job == self.job:
                             self.state = state
                             self.render(msg)
-                    elif kind == "captured":
-                        win, key, combo = payload
-                        win.on_captured(key, combo)
+                    elif kind == "call":
+                        payload()
         except queue.Empty:
             pass
         if len(self.img[self.state]) > 1:
@@ -558,17 +805,47 @@ class App:
         self._sync_cancel_hotkey()
 
     # lógica -----------------------------------------------------------------
-    def _load_model(self) -> None:
+    def call_soon(self, fn) -> None:
+        """Executa fn na thread da interface (seguro chamar de outras threads)."""
+        self.events.put(("call", fn))
+
+    def _load_model(self, job: int) -> None:
         import torch
         import whisper
 
-        self.device = "cuda" if torch.cuda.is_available() and not self.args.cpu else "cpu"
-        model = self.cfg["model"]
+        if self.cuda_ok is None:
+            self.cuda_ok = torch.cuda.is_available()
+            self.gpu_name = torch.cuda.get_device_name(0) if self.cuda_ok else ""
+        use_gpu = self.cuda_ok and self.cfg.get("use_gpu", True) and not self.args.cpu
+        self.device = "cuda" if use_gpu else "cpu"
+        model = self.cfg.get("model") or recommended_model(use_gpu)
         print(f"Carregando modelo '{model}' em {self.device}…", flush=True)
-        self.model = whisper.load_model(model, device=self.device,
-                                        download_root=str(MODELS_DIR))
+        try:
+            self.model = whisper.load_model(model, device=self.device,
+                                            download_root=str(MODELS_DIR))
+        except Exception as exc:
+            print(f"Erro ao carregar o modelo: {exc}", file=sys.stderr)
+            return
         print("Modelo pronto.", flush=True)
-        self.events.put(("state", (self.job, "idle", None)))
+        self.events.put(("state", (job, "idle", None)))
+
+    def reload_model(self) -> None:
+        if self.state in ("recording", "busy"):
+            self.cancel()
+        self.job += 1
+        self.state = "loading"
+        self.model = None
+        self.render()
+
+        def worker(job: int) -> None:
+            import gc
+            import torch
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            self._load_model(job)
+
+        threading.Thread(target=worker, args=(self.job,), daemon=True).start()
 
     def toggle(self) -> None:
         if self.settings is not None:

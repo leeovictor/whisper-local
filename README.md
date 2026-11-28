@@ -11,7 +11,12 @@ Ditado por voz para Windows, 100% local, usando [openai/whisper](https://github.
 
 **Cancelar:** durante a gravação ou a transcrição, aperte **Esc** ou clique no **✕** pequeno ao lado da bolinha. O Esc só é capturado enquanto grava/transcreve.
 
-**Atalhos e sair:** passe o mouse sobre a bolinha para ver a engrenagem **⚙** (atalhos) e o **✕** (fechar). Clique com o botão direito também abre os atalhos. Tudo fica salvo em `config.json`.
+**Configurações:** passe o mouse sobre a bolinha e clique na engrenagem **⚙** (ou clique com o botão direito na bolinha). Lá você pode:
+- trocar os atalhos de gravar e de cancelar;
+- ligar/desligar o uso da **GPU** (só aparece habilitado se houver GPU NVIDIA compatível);
+- escolher o **modelo** de transcrição. O marcado com **★ recomendado** é o melhor para o seu hardware (`turbo` com GPU, `small` sem GPU). Modelos ainda não baixados mostram o tamanho e são baixados com barra de progresso ao clicar em *Salvar* (dá para interromper em *Parar*).
+
+Tudo fica salvo em `config.json`. O **✕** ao lado da engrenagem fecha o app.
 
 **Mover:** arraste a bolinha; a posição é lembrada. Ela não rouba o foco da janela em que você está digitando.
 

@@ -117,7 +117,7 @@ try {
         if (-not $Model) { if ($useGpu) { $Model = "turbo" } else { $Model = "small" } }
         $cfg = [ordered]@{
             hotkey = "ctrl+alt+space"; cancel_hotkey = "esc"; model = $Model
-            language = "pt"; restore_clipboard_delay = 1.5
+            language = "pt"; restore_clipboard_delay = 1.5; use_gpu = $useGpu
         }
         Write-Host "config.json criado (modelo: $Model)."
     }
