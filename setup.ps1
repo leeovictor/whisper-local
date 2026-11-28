@@ -50,7 +50,7 @@ function New-DesktopShortcut {
     $shell = New-Object -ComObject WScript.Shell
     $s = $shell.CreateShortcut($lnk)
     $s.TargetPath       = Join-Path $Venv "Scripts\pythonw.exe"
-    $s.Arguments        = '"' + (Join-Path $Root "whisper_local.py") + '"'
+    $s.Arguments        = '"' + (Join-Path $Root "run.py") + '"'
     $s.WorkingDirectory = $Root
     $s.IconLocation     = (Join-Path $Root "icon.ico") + ",0"
     $s.Description      = "Ditado por voz com Whisper"

@@ -83,13 +83,15 @@ Write-Host "Tamanho: $before MB -> $(Get-SizeMB $Stage) MB"
 
 # 5. Arquivos do app ---------------------------------------------------------
 Step "Arquivos do app"
-foreach ($f in "whisper_local.py", "icon.ico", "README.md") {
+foreach ($f in "run.py", "icon.ico", "README.md") {
     Copy-Item (Join-Path $Root $f) $Stage
 }
+Copy-Item (Join-Path $Root "whisper_local") (Join-Path $Stage "whisper_local") -Recurse
+Get-ChildItem (Join-Path $Stage "whisper_local") -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 $utf8 = New-Object Text.UTF8Encoding $false
 [IO.File]::WriteAllText((Join-Path $Stage "VERSION.txt"), "$Version`r`n", $utf8)
 
-$launcher = "@echo off`r`nrem Abre o Whisper Local.`r`nstart `"`" `"%~dp0python\pythonw.exe`" `"%~dp0whisper_local.py`"`r`n"
+$launcher = "@echo off`r`nrem Abre o Whisper Local.`r`nstart `"`" `"%~dp0python\pythonw.exe`" `"%~dp0run.py`"`r`n"
 [IO.File]::WriteAllText((Join-Path $Stage "Whisper Local.bat"), $launcher, [Text.Encoding]::ASCII)
 
 $shortcutPs1 = @'
@@ -98,7 +100,7 @@ $root = $PSScriptRoot
 $desktop = [Environment]::GetFolderPath("Desktop")
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop "Whisper Local.lnk"))
 $s.TargetPath       = Join-Path $root "python\pythonw.exe"
-$s.Arguments        = '"' + (Join-Path $root "whisper_local.py") + '"'
+$s.Arguments        = '"' + (Join-Path $root "run.py") + '"'
 $s.WorkingDirectory = $root
 $s.IconLocation     = (Join-Path $root "icon.ico") + ",0"
 $s.Description      = "Ditado por voz com Whisper"
@@ -113,7 +115,7 @@ $shortcutBat = "@echo off`r`nrem Cria o atalho na Area de Trabalho.`r`npowershel
 Step "Teste"
 Push-Location $Stage
 try {
-    & $PyExe -c "import torch, whisper, sounddevice, keyboard, pyperclip, PIL, whisper_local; print('ok - torch', torch.__version__)"
+    & $PyExe -c "import torch, whisper, sounddevice, keyboard, pyperclip, PIL, whisper_local.app; print('ok - torch', torch.__version__)"
     Check "importar bibliotecas"
 } finally { Pop-Location }
 Get-ChildItem $Stage -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force

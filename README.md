@@ -34,12 +34,12 @@ Tudo fica salvo em `config.json`. O **✕** ao lado da engrenagem fecha o app.
 `model`, `language`, `hotkey` e `cancel_hotkey` ficam no `config.json`; as opções de linha de comando têm prioridade sobre ele.
 
 ```
-python whisper_local.py --model small --language pt --hotkey "ctrl+alt+space"
+.venv\Scripts\python run.py --model small --language pt --hotkey "ctrl+alt+space"
 ```
 
 | Opção | Padrão | Descrição |
 |---|---|---|
-| `--model` | `turbo` | `tiny`, `base`, `small`, `medium`, `large`, `turbo` |
+| `--model` | recomendado | `tiny`, `base`, `small`, `medium`, `large`, `turbo` |
 | `--language` | `pt` | idioma; `--language ""` detecta sozinho |
 | `--hotkey` | `ctrl+alt+space` | atalho global para gravar/parar |
 | `--cancel-hotkey` | `esc` | atalho para cancelar |
@@ -68,6 +68,7 @@ Se a política da empresa bloquear o PowerShell com `-ExecutionPolicy Bypass`, o
 O ffmpeg não é necessário: o áudio vai do microfone direto para o Whisper.
 O texto é inserido via área de transferência + Ctrl+V; o conteúdo anterior da área de transferência é restaurado.
 Para colar em programas executados como administrador, rode o app como administrador também.
+Erros e eventos ficam registrados em `logs\whisper_local.log`.
 
 ## Gerar uma nova versão do pacote
 
@@ -79,3 +80,37 @@ git push origin v1.0.0
 ```
 
 Para montar localmente: `powershell -ExecutionPolicy Bypass -File scripts\build-package.ps1 -Version v1.0.0` (resultado em `dist\`).
+
+## Desenvolvimento
+
+```
+whisper_local/
+├── app.py              monta e liga as peças; main() e argumentos
+├── config.py           Settings (config.json) e opções da linha de comando
+├── paths.py            pastas do app (config, models, logs)
+├── logging_setup.py    log em arquivo
+├── core/               lógica, sem interface gráfica
+│   ├── state.py        estados do app e transições permitidas
+│   ├── controller.py   fluxo gravar → transcrever → colar, cancelamento
+│   ├── recorder.py     microfone
+│   ├── transcriber.py  PyTorch/Whisper: GPU, carregar, transcrever
+│   ├── models.py       catálogo de modelos e download
+│   ├── paste.py        área de transferência + Ctrl+V
+│   └── hotkeys.py      atalhos globais
+└── ui/                 interface Tk
+    ├── bubble.py       a bolinha
+    ├── bubble_art.py   desenho da bolinha (Pillow)
+    ├── settings_window.py
+    ├── dispatcher.py   chamadas de outras threads → thread do Tk
+    ├── theme.py
+    └── win32.py
+run.py                  ponto de entrada
+tests/                  pytest
+```
+
+Testes (não precisam do PyTorch nem do Whisper; rodam no GitHub Actions a cada push):
+
+```
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest
+```
