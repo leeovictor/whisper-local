@@ -1,0 +1,9 @@
+# ambiente local (recriado pelo setup)
+.venv/
+tools/
+models/
+__pycache__/
+*.pyc
+
+# configurações pessoais de cada máquina (atalhos, posição da bolinha)
+config.json

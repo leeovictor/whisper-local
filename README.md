@@ -1,0 +1,56 @@
+# Whisper Local
+
+Ditado por voz para Windows, 100% local, usando [openai/whisper](https://github.com/openai/whisper).
+
+## Como usar
+
+1. Abra pelo atalho **Whisper Local** na Área de Trabalho (ou `Whisper Local.bat`). Uma bolinha com um microfone aparece na tela (cinza claro enquanto o modelo carrega).
+2. Clique no campo onde quer escrever (Word, navegador, chat…).
+3. Aperte o atalho (padrão **Ctrl+Alt+Espaço**) ou clique na bolinha. Ela fica **vermelha** e pulsa enquanto grava.
+4. Aperte/clique de novo para parar. Um arco laranja gira enquanto transcreve, e o texto é colado onde está o foco.
+
+**Cancelar:** durante a gravação ou a transcrição, aperte **Esc** ou clique no **✕** pequeno ao lado da bolinha. O Esc só é capturado enquanto grava/transcreve.
+
+**Atalhos e sair:** passe o mouse sobre a bolinha para ver a engrenagem **⚙** (atalhos) e o **✕** (fechar). Clique com o botão direito também abre os atalhos. Tudo fica salvo em `config.json`.
+
+**Mover:** arraste a bolinha; a posição é lembrada. Ela não rouba o foco da janela em que você está digitando.
+
+## Opções
+
+`model`, `language`, `hotkey` e `cancel_hotkey` ficam no `config.json`; as opções de linha de comando têm prioridade sobre ele.
+
+```
+python whisper_local.py --model small --language pt --hotkey "ctrl+alt+space"
+```
+
+| Opção | Padrão | Descrição |
+|---|---|---|
+| `--model` | `turbo` | `tiny`, `base`, `small`, `medium`, `large`, `turbo` |
+| `--language` | `pt` | idioma; `--language ""` detecta sozinho |
+| `--hotkey` | `ctrl+alt+space` | atalho global para gravar/parar |
+| `--cancel-hotkey` | `esc` | atalho para cancelar |
+| `--cpu` | — | força CPU |
+| `--fp16` | — | fp16 na GPU (vale a pena em placas RTX; em GTX 10xx é mais lento) |
+| `--no-trailing-space` | — | não adiciona espaço depois do texto |
+
+## Instalação em uma máquina nova (sem administrador)
+
+1. Baixe este repositório (`git clone` ou **Code → Download ZIP** no GitHub) para uma pasta sua, por exemplo `Documentos\whisper-local`.
+2. Dê dois cliques em **`setup.bat`** e espere terminar (alguns minutos).
+3. Abra pelo atalho **Whisper Local** que aparece na Área de Trabalho.
+
+O setup:
+- baixa o [uv](https://github.com/astral-sh/uv) (um `.zip`, não é instalado) e um Python portátil para `tools\`;
+- cria o ambiente `.venv` e instala o PyTorch — versão **CUDA** se houver GPU NVIDIA, senão versão **CPU**;
+- cria o `config.json` (modelo `turbo` com GPU, `small` sem GPU) e baixa o modelo para `models\`;
+- cria o atalho na Área de Trabalho.
+
+Tudo fica dentro da pasta do projeto: para desinstalar, apague a pasta e o atalho.
+
+Opções: `setup.bat -Cpu`, `setup.bat -Gpu`, `setup.bat -Model medium`, `setup.bat -NoShortcut`, `setup.bat -ShortcutOnly` (só recria o atalho).
+
+Se a política da empresa bloquear o PowerShell com `-ExecutionPolicy Bypass`, o setup não roda; nesse caso fale com a TI.
+
+O ffmpeg não é necessário: o áudio vai do microfone direto para o Whisper.
+O texto é inserido via área de transferência + Ctrl+V; o conteúdo anterior da área de transferência é restaurado.
+Para colar em programas executados como administrador, rode o app como administrador também.

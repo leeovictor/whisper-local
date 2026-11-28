@@ -1,0 +1,7 @@
+# O PyTorch é instalado à parte pelo setup.ps1 (versão GPU/CUDA ou só CPU).
+openai-whisper>=20250625
+sounddevice>=0.5
+keyboard>=0.13.5
+pyperclip>=1.9
+pillow>=11
+numpy
