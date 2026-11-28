@@ -22,6 +22,16 @@ from whisper_local.ui import theme as t
 log = logging.getLogger(__name__)
 
 HOTKEY_FIELDS = (("hotkey", "Gravar / parar"), ("cancel_hotkey", "Cancelar"))
+DEFAULT_MICROPHONE = "Padrão do Windows"
+
+
+def microphone_options(saved: str, connected: list[str]) -> list[tuple[str, str]]:
+    """Pares (texto mostrado, valor salvo). Um microfone salvo que não está conectado
+    continua na lista, marcado como desconectado, para não se perder ao salvar."""
+    options = [(DEFAULT_MICROPHONE, ""), *((name, name) for name in connected)]
+    if saved and saved not in connected:
+        options.append((f"{saved} (desconectado)", saved))
+    return options
 
 
 def format_size(mb: float) -> str:
@@ -33,6 +43,7 @@ class SettingsDeps:
     catalog: ModelCatalog
     hotkeys: HotkeyManager
     dispatch: Callable[[Callable[[], None]], None]
+    microphones: Callable[[], list[str]]
 
 
 class SettingsWindow:
@@ -42,10 +53,12 @@ class SettingsWindow:
         settings: Settings,
         gpu: GpuInfo | None,
         deps: SettingsDeps,
-        on_save: Callable[[Settings], None],
+        on_save: Callable[[Settings, bool], None],
         on_close: Callable[[], None],
         first_run: bool = False,
         anchor: tuple[int, int] | None = None,
+        autostart: bool = False,
+        steal_focus: bool = True,
     ) -> None:
         self._settings = settings
         self._gpu = gpu
@@ -55,6 +68,7 @@ class SettingsWindow:
         self._on_save = on_save
         self._on_close = on_close
         self.first_run = first_run
+        self._steal_focus = steal_focus  # False ao abrir sozinho no login
         self.values = {key: getattr(settings, key) for key, _ in HOTKEY_FIELDS}
         self.capturing: str | None = None
         self.downloading = False
@@ -70,6 +84,8 @@ class SettingsWindow:
         if first_run:
             self._build_welcome()
         self._build_hotkeys()
+        self._build_microphone(deps.microphones)
+        self._build_general(autostart)
         self._build_gpu()
         self._build_models()
         self._build_footer()
@@ -83,7 +99,8 @@ class SettingsWindow:
         tk.Label(self.win, text="Antes de começar, escolha o modelo de transcrição. "
                                 "O recomendado já está selecionado para o seu computador; "
                                 "ele será baixado uma única vez. Você pode mudar isso depois "
-                                "na engrenagem ⚙ da bolinha.",
+                                "na engrenagem ⚙ da bolinha ou no ícone do Whisper Local perto do relógio "
+                                "(clique duplo).",
                  fg=t.MUTED, bg=t.BG, font=(t.FONT, 9), anchor="w", justify="left",
                  wraplength=440).pack(fill="x", pady=(2, 6))
 
@@ -100,6 +117,48 @@ class SettingsWindow:
             btn = self._button(box, "Alterar", lambda k=key: self.capture(k))
             btn.grid(row=row, column=2)
             self.labels[key], self.buttons[key] = lbl, btn
+
+    def _build_microphone(self, list_microphones: Callable[[], list[str]]) -> None:
+        box = self._section("Microfone")
+        try:
+            connected = list_microphones()
+        except Exception:
+            log.exception("Erro ao listar os microfones")
+            connected = []
+        self._mic_values = dict(microphone_options(self._settings.microphone, connected))
+        current = next(label for label, value in self._mic_values.items()
+                       if value == self._settings.microphone)
+        self.mic_var = tk.StringVar(value=current)
+        self.mic_menu = tk.OptionMenu(box, self.mic_var, *self._mic_values)
+        self.mic_menu.configure(
+            fg=t.FG, bg=t.FIELD, activebackground=t.BUTTON_ACTIVE, activeforeground="white",
+            highlightthickness=0, relief="flat", bd=0, font=(t.FONT, 9), anchor="w",
+            width=48, cursor="hand2")
+        self.mic_menu["menu"].configure(
+            fg=t.FG, bg=t.FIELD, activebackground=t.ACCENT, activeforeground="white",
+            font=(t.FONT, 9), bd=0)
+        self.mic_menu.pack(anchor="w")
+
+    def _build_general(self, autostart: bool) -> None:
+        box = self._section("Geral")
+        self.bubble_var = tk.BooleanVar(value=self._settings.show_bubble)
+        self.autostart_var = tk.BooleanVar(value=autostart)
+        self._checks = []
+        for text, var in (("Mostrar bolinha na tela", self.bubble_var),
+                          ("Iniciar com o Windows", self.autostart_var)):
+            check = tk.Checkbutton(
+                box, text=text, variable=var, fg=t.FG, bg=t.PANEL, selectcolor=t.FIELD,
+                activebackground=t.PANEL, activeforeground=t.FG, font=(t.FONT, 9),
+                anchor="w")
+            check.pack(anchor="w")
+            self._checks.append(check)
+
+    def set_show_bubble(self, value: bool) -> None:
+        """O app avisa quando a opção muda pelo menu da bandeja."""
+        self.bubble_var.set(value)
+
+    def set_autostart(self, value: bool) -> None:
+        self.autostart_var.set(value)
 
     def _build_gpu(self) -> None:
         box = self._section("Processamento")
@@ -166,7 +225,8 @@ class SettingsWindow:
             if y < 10:
                 y = anchor[1] + t.MAIN + 10
         self.win.geometry(f"+{max(x, 10)}+{max(y, 10)}")
-        self.win.focus_force()
+        if self._steal_focus:
+            self.win.focus_force()
 
     def _section(self, title: str) -> tk.Frame:
         tk.Label(self.win, text=title, fg=t.FG, bg=t.BG, font=(t.FONT, 10, "bold"),
@@ -240,6 +300,9 @@ class SettingsWindow:
         for key, _ in HOTKEY_FIELDS:
             self.values[key] = getattr(defaults, key)
             self.labels[key].configure(text=self.values[key], fg="white")
+        self.mic_var.set(DEFAULT_MICROPHONE)
+        self.bubble_var.set(defaults.show_bubble)
+        self.autostart_var.set(False)
         self.gpu_var.set(bool(self._gpu and self._gpu.available))
         self.model_var.set(self._catalog.recommended(self.gpu_var.get()))
         self._refresh_models()
@@ -267,18 +330,22 @@ class SettingsWindow:
             use_gpu = bool(self.gpu_var.get())
         return replace(self._settings, hotkey=self.values["hotkey"],
                        cancel_hotkey=self.values["cancel_hotkey"],
-                       model=self.model_var.get(), use_gpu=use_gpu)
+                       model=self.model_var.get(), use_gpu=use_gpu,
+                       microphone=self._mic_values[self.mic_var.get()],
+                       show_bubble=bool(self.bubble_var.get()))
 
     def _apply(self) -> None:
         result = self._result()
+        autostart = bool(self.autostart_var.get())
         self._destroy()
-        self._on_save(result)
+        self._on_save(result, autostart)
 
     # download -----------------------------------------------------------------
     def _set_busy(self, busy: bool) -> None:
         self.downloading = busy
         state = "disabled" if busy else "normal"
         widgets = [*self.buttons.values(), self.save_btn, self.reset_btn, self.gpu_chk,
+                   self.mic_menu, *self._checks,
                    *(row[0] for row in self.model_rows.values())]
         for widget in widgets:
             widget.configure(state=state)

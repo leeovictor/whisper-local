@@ -43,9 +43,12 @@ def _frames(state: AppState) -> list:
 
 class BubbleWindow:
     def __init__(self, root: tk.Tk, callbacks: BubbleCallbacks,
-                 position: tuple[int, int] | None = None) -> None:
+                 position: tuple[int, int] | None = None, visible: bool = True) -> None:
         self.root = root
         self._cb = callbacks
+        self._visible = visible
+        self._styled = False  # make_non_activating já foi aplicado?
+        self._position: tuple[int, int] | None = None
         self._state = AppState.LOADING
         self._frame = 0
         self._download_fraction = 0.0
@@ -93,10 +96,40 @@ class BubbleWindow:
 
         if position is None:
             position = (root.winfo_screenwidth() - SIDE - MAIN - 24, 80)
-        root.geometry(f"+{int(position[0])}+{int(position[1])}")
-        root.update_idletasks()
-        make_non_activating(root)
+        self._position = (int(position[0]), int(position[1]))
+        root.geometry(f"+{self._position[0]}+{self._position[1]}")
+        if visible:
+            root.update_idletasks()
+            self._apply_style()
+        else:  # a janela externa do Tk só existe depois de mapeada: o estilo vem no 1º show
+            root.withdraw()
         root.after(ANIMATION_MS, self._animate)
+
+    def _apply_style(self) -> None:
+        make_non_activating(self.root)
+        self._styled = True
+
+    # visibilidade -------------------------------------------------------------
+    @property
+    def visible(self) -> bool:
+        return self._visible
+
+    def set_visible(self, visible: bool) -> None:
+        """Mostra ou esconde a bolinha (o app segue funcionando). Volta à mesma posição."""
+        if visible == self._visible:
+            return
+        self._visible = visible
+        if not visible:
+            self._position = (self.root.winfo_x(), self.root.winfo_y())
+            self.root.withdraw()
+            return
+        self.root.geometry(f"+{self._position[0]}+{self._position[1]}")
+        self.root.deiconify()
+        self.root.update_idletasks()
+        if not self._styled:
+            self._apply_style()
+        self.root.attributes("-topmost", True)
+        self._redraw()
 
     # estado -------------------------------------------------------------------
     def show(self, state: AppState) -> None:
@@ -111,8 +144,11 @@ class BubbleWindow:
         if self._state == AppState.DOWNLOADING:
             self._redraw()
 
-    def anchor(self) -> tuple[int, int]:
-        """Posição da bolinha na tela (para posicionar outras janelas perto dela)."""
+    def anchor(self) -> tuple[int, int] | None:
+        """Posição da bolinha na tela (para posicionar outras janelas perto dela).
+        None com a bolinha escondida."""
+        if not self._visible:
+            return None
         return self.root.winfo_x(), self.root.winfo_y()
 
     def _redraw(self) -> None:
@@ -124,7 +160,8 @@ class BubbleWindow:
         self.canvas.itemconfigure(self._main, image=image)
 
     def _animate(self) -> None:
-        if self._state != AppState.DOWNLOADING and len(self._images[self._state]) > 1:
+        if (self._visible and self._state != AppState.DOWNLOADING
+                and len(self._images[self._state]) > 1):
             self._frame += 1
             self._redraw()
         self.root.after(ANIMATION_MS, self._animate)
@@ -172,6 +209,7 @@ class BubbleWindow:
     def _release(self, e) -> None:
         drag, self._drag = self._drag, None
         if drag and drag[4]:
-            self._cb.on_moved(self.root.winfo_x(), self.root.winfo_y())
+            self._position = (self.root.winfo_x(), self.root.winfo_y())
+            self._cb.on_moved(*self._position)
         else:
             self._cb.on_click()
