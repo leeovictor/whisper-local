@@ -1,0 +1,9 @@
+[project]
+name = "whisper-local"
+version = "1.1.0"
+description = "Ditado por voz local para Windows usando openai/whisper"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

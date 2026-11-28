@@ -1,0 +1,7 @@
+# Para rodar os testes (não precisa do PyTorch nem do Whisper).
+pytest>=8
+numpy
+pillow>=11
+keyboard>=0.13.5
+pyperclip>=1.9
+sounddevice>=0.5
