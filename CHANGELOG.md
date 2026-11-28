@@ -2,22 +2,16 @@
 
 O que muda em cada versão do Whisper Local. A descrição de cada Release no GitHub é tirada daqui.
 
-Formato: cada versão tem um título `## [X.Y.Z] - AAAA-MM-DD` e as seções *Adicionado*, *Alterado* e
-*Corrigido* (só as que tiverem itens).
+Formato: cada versão tem um título `## [X.Y.Z] - AAAA-MM-DD` e as seções *Adicionado*, *Alterado* e *Corrigido* (só as que tiverem itens).
 
 ## [1.2.0] - 2026-11-28
 
 ### Adicionado
-- Escolha do **microfone** nas configurações. A lista mostra os microfones conectados; *Padrão do Windows*
-  usa o que estiver como padrão na hora de gravar. Se o microfone escolhido estiver desconectado, o app grava
-  pelo padrão e avisa com uma notificação; quando ele volta, passa a ser usado de novo.
-- **Ícone na bandeja** (perto do relógio) que mostra o estado: carregando, baixando, pronto, gravando,
-  transcrevendo. Fica vermelho ao gravar e ganha um ponto laranja ao transcrever.
-- Menu do ícone da bandeja: **Gravar / Parar**, **Cancelar**, **Mostrar bolinha**, **Configurações…**,
-  **Iniciar com o Windows** e **Sair**. Clique duplo abre as configurações.
+- Escolha do **microfone** nas configurações. A lista mostra os microfones conectados; *Padrão do Windows* usa o que estiver como padrão na hora de gravar. Se o microfone escolhido estiver desconectado, o app grava pelo padrão e avisa com uma notificação; quando ele volta, passa a ser usado de novo.
+- **Ícone na bandeja** (perto do relógio) que mostra o estado: carregando, baixando, pronto, gravando, transcrevendo. Fica vermelho ao gravar e ganha um ponto laranja ao transcrever.
+- Menu do ícone da bandeja: **Gravar / Parar**, **Cancelar**, **Mostrar bolinha**, **Configurações…**, **Iniciar com o Windows** e **Sair**. Clique duplo abre as configurações.
 - Opção **Mostrar bolinha na tela**: com a bolinha escondida, os atalhos e a colagem continuam funcionando.
-- Opção **Iniciar com o Windows** (desligada por padrão, só para o seu usuário, sem administrador). Ao abrir
-  assim, o app não rouba o foco e carrega o modelo em segundo plano.
+- Opção **Iniciar com o Windows** (desligada por padrão, só para o seu usuário, sem administrador). Ao abrir assim, o app não rouba o foco e carrega o modelo em segundo plano.
 - Avisos por notificação quando não há microfone ou ele não pode ser aberto.
 
 ### Alterado
@@ -28,8 +22,7 @@ Formato: cada versão tem um título `## [X.Y.Z] - AAAA-MM-DD` e as seções *Ad
 
 ### Alterado
 - O código foi reorganizado em módulos, sem mudar o funcionamento do app.
-- O app passa a ser iniciado por `run.py`. Atalhos criados com a versão 1.0.0 precisam ser recriados
-  (rode **Criar atalho.bat**).
+- O app passa a ser iniciado por `run.py`. Atalhos criados com a versão 1.0.0 precisam ser recriados (rode **Criar atalho.bat**).
 - Registro de erros em `logs\whisper_local.log`.
 
 ## [1.0.0] - 2026-11-28
