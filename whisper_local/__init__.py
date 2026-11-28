@@ -11,4 +11,4 @@ Organização do pacote:
   app.py monta e liga as peças (ponto de entrada: main)
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
