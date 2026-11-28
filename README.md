@@ -89,12 +89,18 @@ Erros e eventos ficam registrados em `logs\whisper_local.log`.
 
 ## Gerar uma nova versão do pacote
 
-O GitHub Actions monta o pacote e publica a Release sozinho quando uma tag `v*` é enviada:
+O GitHub Actions monta o pacote e publica a Release sozinho quando uma tag `v*` é enviada. A descrição da Release é a seção da versão no [CHANGELOG.md](CHANGELOG.md), seguida das instruções de instalação.
+
+1. Adicione a seção `## [X.Y.Z] - AAAA-MM-DD` no topo do `CHANGELOG.md` com o que a versão adiciona, altera ou corrige. Sem ela, a Release falha antes de publicar.
+2. Atualize a versão em `whisper_local/__init__.py` e em `pyproject.toml` e faça o commit.
+3. Crie e envie a tag:
 
 ```
-git tag v1.0.0
-git push origin v1.0.0
+git tag -a v1.2.0 -m "Whisper Local v1.2.0"
+git push origin main v1.2.0
 ```
+
+Para ver como a descrição vai ficar: `pwsh scripts\release-notes.ps1 -Version v1.2.0`.
 
 Para montar localmente: `powershell -ExecutionPolicy Bypass -File scripts\build-package.ps1 -Version v1.0.0` (resultado em `dist\`).
 

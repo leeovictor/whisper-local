@@ -1,8 +1,10 @@
 # Monta o pacote portátil (CPU) e publica como Release no GitHub.
 #
-# Para lançar uma versão:
-#   git tag v1.0.0
-#   git push origin v1.0.0
+# Para lançar uma versão (a descrição da Release vem da seção da versão no CHANGELOG.md;
+# sem ela, a execução falha antes de publicar):
+#   atualize CHANGELOG.md e a versão em whisper_local/__init__.py e pyproject.toml
+#   git tag -a v1.0.0 -m "Whisper Local v1.0.0"
+#   git push origin main v1.0.0
 #
 # Também pode ser rodado à mão em Actions -> Release -> Run workflow;
 # nesse caso o .zip fica só como artefato da execução (por 7 dias), sem Release.
@@ -21,6 +23,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Antes do build, para falhar logo se a versão não estiver no CHANGELOG.md.
+      - name: Montar notas da Release (CHANGELOG.md)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: ./scripts/release-notes.ps1 -Version "${{ github.ref_name }}" -Out release-notes.md
 
       - name: Montar pacote
         shell: pwsh
@@ -42,15 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $zip = (Get-Item dist/*.zip).FullName
-          $notes = @"
-          ## Como usar
-
-          1. Baixe **$(Split-Path $zip -Leaf)** abaixo e descompacte numa pasta sua (por exemplo, Documentos).
-          2. Abra **Whisper Local.bat** (ou rode **Criar atalho.bat** para ter um atalho na Área de Trabalho).
-          3. Na primeira vez, escolha o modelo; ele é baixado uma única vez.
-
-          Não precisa instalar nada nem ser administrador. Versão para CPU; com GPU NVIDIA, use o ``setup.bat`` do código-fonte para ter aceleração por CUDA.
-          "@
+          ./scripts/release-notes.ps1 -Version "${{ github.ref_name }}" -ZipName (Split-Path $zip -Leaf) -Out release-notes.md
           gh release create "${{ github.ref_name }}" $zip `
             --title "Whisper Local ${{ github.ref_name }}" `
-            --notes ($notes + "`n") --generate-notes
+            --notes-file release-notes.md --generate-notes
