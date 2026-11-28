@@ -22,6 +22,7 @@ from typing import Callable, Protocol
 import numpy as np
 
 from whisper_local.config import RuntimeOptions, Settings
+from whisper_local.core.audio_devices import DeviceChoice, NoMicrophoneError
 from whisper_local.core.recorder import SAMPLE_RATE
 from whisper_local.core.state import ACTIVE_STATES, AppState, can_transition
 from whisper_local.core.transcriber import GpuInfo
@@ -32,7 +33,7 @@ MIN_AUDIO_SECONDS = 0.3
 
 
 class RecorderLike(Protocol):
-    def start(self) -> None: ...
+    def start(self, microphone: str) -> DeviceChoice: ...
     def stop(self) -> np.ndarray: ...
 
 
@@ -52,6 +53,7 @@ class CatalogLike(Protocol):
 class ControllerListener(Protocol):
     def state_changed(self, state: AppState) -> None: ...
     def download_progress(self, fraction: float) -> None: ...
+    def warning(self, message: str) -> None: ...
 
 
 def _run_in_thread(fn: Callable[[], None]) -> None:
@@ -165,6 +167,10 @@ class DictationController:
             return
         self._post(job, lambda: self._set_state(AppState.IDLE))
 
+    def _warn(self, message: str) -> None:
+        for listener in self._listeners:
+            listener.warning(message)
+
     def _notify_progress(self, fraction: float) -> None:
         self.download_fraction = fraction
         for listener in self._listeners:
@@ -177,10 +183,20 @@ class DictationController:
             self.reload()
         elif self.state == AppState.IDLE:
             try:
-                self._recorder.start()
+                choice = self._recorder.start(self.settings.microphone)
+            except NoMicrophoneError:
+                log.warning("Nenhum microfone encontrado")
+                self._warn("Nenhum microfone encontrado. Conecte um microfone e tente de novo.")
+                return
             except Exception:
                 log.exception("Erro ao abrir o microfone")
+                self._warn("Não foi possível abrir o microfone.")
                 return
+            if choice.fell_back:
+                log.warning("Microfone '%s' não encontrado; usando o padrão",
+                            self.settings.microphone)
+                self._warn(f"Microfone '{self.settings.microphone}' não encontrado. "
+                           "Usando o padrão do Windows.")
             self._new_job()
             self._set_state(AppState.RECORDING)
         elif self.state == AppState.RECORDING:

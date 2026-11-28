@@ -38,3 +38,18 @@ def test_reads_file_with_bom(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"model": "base"}), encoding="utf-8-sig")
     assert ConfigStore(path).load().model == "base"
+
+
+def test_microphone_defaults_to_windows_default_and_old_config_migrates(tmp_path):
+    assert Settings().microphone == ""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"hotkey": "f9", "model": "small"}), encoding="utf-8")
+    assert ConfigStore(path).load().microphone == ""
+
+
+def test_microphone_is_saved_and_invalid_type_is_ignored(tmp_path):
+    store = ConfigStore(tmp_path / "config.json")
+    store.save(Settings(microphone="Headset (H371)"))
+    assert store.load().microphone == "Headset (H371)"
+    store.path.write_text(json.dumps({"microphone": 3}), encoding="utf-8")
+    assert store.load().microphone == ""

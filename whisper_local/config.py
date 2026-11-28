@@ -21,6 +21,8 @@ class Settings:
     language: str = "pt"  # vazio = detectar o idioma
     restore_clipboard_delay: float = 1.5  # segundos até devolver o conteúdo anterior
     position: list[int] | None = None  # posição da bolinha na tela
+    microphone: str = ""  # vazio = padrão do Windows
+    show_bubble: bool = True  # False = só o ícone da bandeja
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,7 @@ class RuntimeOptions:
     force_cpu: bool = False
     fp16: bool = False
     trailing_space: bool = True
+    autostart: bool = False  # aberto pelo login do Windows: não rouba o foco
 
 
 class ConfigStore:

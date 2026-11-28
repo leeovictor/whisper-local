@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from whisper_local.config import RuntimeOptions, Settings
+from whisper_local.core.audio_devices import DeviceChoice, NoMicrophoneError
 from whisper_local.core.controller import DictationController
 from whisper_local.core.recorder import SAMPLE_RATE
 from whisper_local.core.state import AppState
@@ -14,13 +15,18 @@ ONE_SECOND = np.zeros(SAMPLE_RATE, dtype=np.float32)
 
 
 class FakeRecorder:
-    def __init__(self, audio=ONE_SECOND, fail=False):
-        self.audio, self.fail, self.recording = audio, fail, False
+    def __init__(self, audio=ONE_SECOND, fail=False, choice=DeviceChoice(None)):
+        self.audio, self.fail, self.choice, self.recording = audio, fail, choice, False
+        self.requested = []  # microfones pedidos a cada start()
 
-    def start(self):
-        if self.fail:
-            raise OSError("sem microfone")
+    def start(self, microphone=""):
+        self.requested.append(microphone)
+        if self.fail is True:
+            raise OSError("não abriu")
+        if self.fail:  # uma exceção específica
+            raise self.fail
         self.recording = True
+        return self.choice
 
     def stop(self):
         self.recording = False
@@ -66,13 +72,16 @@ class FakeCatalog:
 
 class Listener:
     def __init__(self):
-        self.states, self.progress = [], []
+        self.states, self.progress, self.warnings = [], [], []
 
     def state_changed(self, state):
         self.states.append(state)
 
     def download_progress(self, fraction):
         self.progress.append(fraction)
+
+    def warning(self, message):
+        self.warnings.append(message)
 
 
 class Harness:
@@ -210,6 +219,43 @@ def test_microphone_error_keeps_idle():
     h = ready(recorder=FakeRecorder(fail=True))
     h.ctrl.toggle()
     assert h.ctrl.state == S.IDLE
+    assert h.listener.warnings == ["Não foi possível abrir o microfone."]
+
+
+def test_no_microphone_warns_and_keeps_idle():
+    h = ready(recorder=FakeRecorder(fail=NoMicrophoneError()))
+    h.ctrl.toggle()
+    assert h.ctrl.state == S.IDLE
+    assert h.listener.warnings == [
+        "Nenhum microfone encontrado. Conecte um microfone e tente de novo."]
+    h.recorder.fail = False  # conectou um microfone: grava normalmente
+    h.ctrl.toggle()
+    assert h.ctrl.state == S.RECORDING
+
+
+def test_recording_uses_the_chosen_microphone():
+    h = ready(settings=Settings(microphone="Headset"))
+    h.ctrl.toggle()
+    assert h.recorder.requested == ["Headset"]
+    assert h.listener.warnings == []
+
+
+def test_missing_microphone_falls_back_with_warning():
+    h = ready(settings=Settings(microphone="Headset"),
+              recorder=FakeRecorder(choice=DeviceChoice(None, fell_back=True)))
+    h.ctrl.toggle()
+    assert h.ctrl.state == S.RECORDING
+    assert h.listener.warnings == [
+        "Microfone 'Headset' não encontrado. Usando o padrão do Windows."]
+    assert h.ctrl.settings.microphone == "Headset"  # a escolha continua salva
+
+
+def test_changing_only_the_microphone_does_not_reload_the_model():
+    h = ready()
+    h.ctrl.apply_settings(Settings(microphone="Headset"))
+    assert len(h.transcriber.loads) == 1
+    h.ctrl.toggle()
+    assert h.recorder.requested == ["Headset"]
 
 
 def test_cancel_while_recording():
