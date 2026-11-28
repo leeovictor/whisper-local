@@ -241,19 +241,30 @@ class SettingsWindow:
     PANEL = "#1f2937"
     ACCENT = "#3b82f6"
 
-    def __init__(self, app: "App") -> None:
+    def __init__(self, app: "App", first_run: bool = False) -> None:
         self.app = app
+        self.first_run = first_run
         self.values = {k: app.cfg[k] for k, _ in self.FIELDS}
         self.capturing: str | None = None
         self.downloading = False
         self._cancel_download = False
 
         self.win = tk.Toplevel(app.root)
-        self.win.title("Configurações")
+        self.win.title("Bem-vindo ao Whisper Local" if first_run else "Configurações")
         self.win.configure(bg=BG, padx=16, pady=14)
         self.win.resizable(False, False)
         self.win.attributes("-topmost", True)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
+
+        if first_run:
+            tk.Label(self.win, text="Bem-vindo!", fg="white", bg=BG,
+                     font=("Segoe UI", 14, "bold"), anchor="w").pack(fill="x")
+            tk.Label(self.win, text="Antes de começar, escolha o modelo de transcrição. "
+                                    "O recomendado já está selecionado para o seu computador; "
+                                    "ele será baixado uma única vez. Você pode mudar isso depois "
+                                    "na engrenagem ⚙ da bolinha.",
+                     fg=MUTED, bg=BG, font=("Segoe UI", 9), anchor="w", justify="left",
+                     wraplength=440).pack(fill="x", pady=(2, 6))
 
         # --- atalhos ---
         self._section("Atalhos")
@@ -327,6 +338,11 @@ class SettingsWindow:
         self._refresh_models()
         self.win.update_idletasks()
         w, h = self.win.winfo_width(), self.win.winfo_height()
+        if first_run:  # centralizado na tela
+            sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+            self.win.geometry(f"+{(sw - w) // 2}+{(sh - h) // 3}")
+            self.win.focus_force()
+            return
         x = min(app.root.winfo_x(), self.win.winfo_screenwidth() - w - 10)
         y = app.root.winfo_y() - h - 40
         if y < 10:
@@ -361,13 +377,18 @@ class SettingsWindow:
                              fg="#34d399" if downloaded else MUTED)
             rb.configure(fg="#fbbf24" if name == rec else FG)
         sel = self.model_var.get()
+        if self.first_run:
+            save_text = "Começar" if is_downloaded(sel) else "Baixar e começar"
+        else:
+            save_text = "Salvar"
+        self.save_btn.configure(text=save_text, width=max(9, len(save_text) + 2))
         if not self.downloading:
             if is_downloaded(sel):
                 self.hint.configure(text="", fg=MUTED)
             else:
                 self.hint.configure(
                     text=f"O modelo '{sel}' ainda não foi baixado ({fmt_size(MODEL_INFO[sel][0])}). "
-                         "Ele será baixado ao clicar em Salvar.", fg=MUTED)
+                         f"Ele será baixado ao clicar em {save_text}.", fg=MUTED)
 
     # atalhos ------------------------------------------------------------------
     def capture(self, key: str) -> None:
@@ -429,7 +450,7 @@ class SettingsWindow:
         if self.app.cuda_ok is not None:  # só muda a GPU se já sabemos se ela existe
             cfg["use_gpu"] = bool(self.gpu_var.get())
         save_config(cfg)
-        changed = old != (cfg["model"], bool(cfg.get("use_gpu", True)))
+        changed = self.app.model is None or old != (cfg["model"], bool(cfg.get("use_gpu", True)))
         self.close()
         if changed:
             self.app.reload_model()
@@ -502,9 +523,7 @@ class SettingsWindow:
             self._cancel_download = True  # o botão vira "Parar" durante o download
             return
         self.win.destroy()
-        self.app.settings = None
-        self.app.register_hotkeys()
-        self.app.render()
+        self.app.on_settings_closed()
 
 
 # --- Desenho da bolinha (Pillow, com anti-aliasing) --------------------------
@@ -523,8 +542,12 @@ PALETTE = {
     "idle": (31, 41, 55),
     "recording": (239, 68, 68),
     "busy": (31, 41, 55),
+    "downloading": (75, 85, 99),
+    "error": (75, 85, 99),
 }
-ACCENT = {"loading": (156, 163, 175), "busy": (245, 158, 11), "recording": (252, 165, 165)}
+ACCENT = {"loading": (156, 163, 175), "busy": (245, 158, 11), "recording": (252, 165, 165),
+          "downloading": (96, 165, 250), "error": (239, 68, 68)}
+DOWNLOAD_STEPS = 40  # quadros do anel de progresso do download
 
 
 def _canvas(size: int) -> tuple[Image.Image, ImageDraw.ImageDraw]:
@@ -565,12 +588,20 @@ def main_frame(state: str, t: float) -> Image.Image:
         rr = r + (2 + 4 * grow) * SS * UI_SCALE
         d.ellipse([c - rr, c - rr, c + rr, c + rr], fill=ACCENT["recording"])
     d.ellipse([c - r, c - r, c + r, c + r], fill=PALETTE[state])
+    rr = r + 4 * SS * UI_SCALE
+    ring = [c - rr, c - rr, c + rr, c + rr]
+    ring_w = round(3 * SS * UI_SCALE)
     if state in ("busy", "loading"):  # arco girando em volta
-        rr = r + 4 * SS * UI_SCALE
         start = t * 360
-        d.arc([c - rr, c - rr, c + rr, c + rr], start, start + 100,
-              fill=ACCENT[state], width=round(3 * SS * UI_SCALE))
-    mic_color = (255, 255, 255) if state != "loading" else (156, 163, 175)
+        d.arc(ring, start, start + 100, fill=ACCENT[state], width=ring_w)
+    elif state == "downloading":  # anel que vai se completando (t = fração baixada)
+        d.arc(ring, 0, 360, fill=(55, 65, 81), width=ring_w)
+        if t > 0:
+            d.arc(ring, -90, -90 + 360 * t, fill=ACCENT[state], width=ring_w)
+    elif state == "error":
+        d.arc(ring, 0, 360, fill=ACCENT[state], width=ring_w)
+    dim = state in ("loading", "downloading", "error")
+    mic_color = (156, 163, 175) if dim else (255, 255, 255)
     _mic(d, c, c, SS * D / 52, mic_color)
     return _finish(im, MAIN)
 
@@ -599,7 +630,8 @@ class App:
     SPIN_FRAMES = 24
     PULSE_FRAMES = 20
 
-    def __init__(self, cfg: dict, args: argparse.Namespace) -> None:
+    def __init__(self, cfg: dict, args: argparse.Namespace, first_run: bool = False) -> None:
+        self.first_run = first_run
         self.cfg = cfg
         self.args = args
         self.model = None
@@ -624,6 +656,10 @@ class App:
         self.root.attributes("-topmost", True)
         self.root.configure(bg=KEY)
         self.root.attributes("-transparentcolor", KEY)
+        try:  # ícone do microfone também nas janelas (configurações)
+            self.root.iconbitmap(default=str(Path(__file__).with_name("icon.ico")))
+        except tk.TclError:
+            pass
 
         # imagens pré-renderizadas
         def tkimg(im):
@@ -636,7 +672,12 @@ class App:
                      for i in range(self.SPIN_FRAMES)],
             "loading": [tkimg(main_frame("loading", i / self.SPIN_FRAMES))
                         for i in range(self.SPIN_FRAMES)],
+            "downloading": [tkimg(main_frame("downloading", i / DOWNLOAD_STEPS))
+                            for i in range(DOWNLOAD_STEPS + 1)],
+            "error": [tkimg(main_frame("error", 0))],
+            "setup": [tkimg(main_frame("downloading", 0))],
         }
+        self.download_frac = 0.0
         self.small = {(k, h): tkimg(small_button(k, h))
                       for k in ("gear", "close", "cancel") for h in (False, True)}
 
@@ -674,7 +715,19 @@ class App:
         self.register_hotkeys()
         self.render()
 
-        threading.Thread(target=self._load_model, args=(self.job,), daemon=True).start()
+        if self.first_run:
+            # 1ª execução: descobre se há GPU e mostra a tela de boas-vindas/escolha do modelo
+            def detect() -> None:
+                self._detect_gpu()
+
+                def show() -> None:
+                    self.state = "setup"  # bolinha "esperando escolha"; clique reabre a tela
+                    self.render()
+                    self.open_settings(first_run=True)
+                self.call_soon(show)
+            threading.Thread(target=detect, daemon=True).start()
+        else:
+            threading.Thread(target=self._load_model, args=(self.job,), daemon=True).start()
         self.root.after(50, self._poll)
 
     # atalhos ----------------------------------------------------------------
@@ -766,7 +819,11 @@ class App:
         if status:
             print(status, flush=True)
         frames = self.img[self.state]
-        self.canvas.itemconfigure(self.main_item, image=frames[self._frame % len(frames)])
+        if self.state == "downloading":
+            img = frames[round(self.download_frac * DOWNLOAD_STEPS)]
+        else:
+            img = frames[self._frame % len(frames)]
+        self.canvas.itemconfigure(self.main_item, image=img)
         self._update_buttons()
         self._sync_cancel_hotkey()
 
@@ -789,42 +846,66 @@ class App:
                         payload()
         except queue.Empty:
             pass
-        if len(self.img[self.state]) > 1:
+        if len(self.img[self.state]) > 1 and self.state != "downloading":
             self._frame += 1
             frames = self.img[self.state]
             self.canvas.itemconfigure(self.main_item, image=frames[self._frame % len(frames)])
         self.root.after(50, self._poll)
 
-    def open_settings(self) -> None:
+    def open_settings(self, first_run: bool = False) -> None:
         if self.settings is not None:
             self.settings.win.lift()
             return
         if self.state in ("recording", "busy"):
             self.cancel()
-        self.settings = SettingsWindow(self)
+        self.settings = SettingsWindow(self, first_run=first_run)
         self._sync_cancel_hotkey()
+
+    def on_settings_closed(self) -> None:
+        self.settings = None
+        if self.model is None and self.state not in ("loading", "downloading", "error"):
+            self.state = "setup"  # fechou a tela inicial sem escolher: clique reabre
+        self.register_hotkeys()
+        self.render()
 
     # lógica -----------------------------------------------------------------
     def call_soon(self, fn) -> None:
         """Executa fn na thread da interface (seguro chamar de outras threads)."""
         self.events.put(("call", fn))
 
-    def _load_model(self, job: int) -> None:
-        import torch
-        import whisper
-
+    def _detect_gpu(self) -> None:
         if self.cuda_ok is None:
+            import torch
             self.cuda_ok = torch.cuda.is_available()
             self.gpu_name = torch.cuda.get_device_name(0) if self.cuda_ok else ""
+
+    def _load_model(self, job: int) -> None:
+        import whisper
+
+        self._detect_gpu()
         use_gpu = self.cuda_ok and self.cfg.get("use_gpu", True) and not self.args.cpu
         self.device = "cuda" if use_gpu else "cpu"
         model = self.cfg.get("model") or recommended_model(use_gpu)
-        print(f"Carregando modelo '{model}' em {self.device}…", flush=True)
         try:
+            if not is_downloaded(model):  # 1ª execução: baixa mostrando o progresso
+                print(f"Baixando modelo '{model}'…", flush=True)
+                self.download_frac = 0.0
+                self.events.put(("state", (job, "downloading", None)))
+
+                def progress(done: int, total: int) -> None:
+                    if total:
+                        self.download_frac = done / total
+                        self.call_soon(lambda: self.state == "downloading" and self.render())
+
+                if not download_model(model, progress, lambda: job != self.job):
+                    return  # cancelado (outro carregamento começou)
+                self.events.put(("state", (job, "loading", None)))
+            print(f"Carregando modelo '{model}' em {self.device}…", flush=True)
             self.model = whisper.load_model(model, device=self.device,
                                             download_root=str(MODELS_DIR))
         except Exception as exc:
             print(f"Erro ao carregar o modelo: {exc}", file=sys.stderr)
+            self.events.put(("state", (job, "error", None)))
             return
         print("Modelo pronto.", flush=True)
         self.events.put(("state", (job, "idle", None)))
@@ -849,6 +930,12 @@ class App:
 
     def toggle(self) -> None:
         if self.settings is not None:
+            return
+        if self.state == "error":  # clicar tenta de novo (ex.: estava sem internet)
+            self.reload_model()
+            return
+        if self.state == "setup":
+            self.open_settings(first_run=True)
             return
         if self.state == "idle":
             try:
@@ -936,9 +1023,8 @@ def main() -> None:
         value = getattr(args, key)
         if value is not None:
             cfg[key] = value
-    if not CONFIG_PATH.exists():
-        save_config(cfg)
-    App(cfg, args).run()
+    # sem config.json = primeira execução: o app mostra a tela de escolha do modelo
+    App(cfg, args, first_run=not CONFIG_PATH.exists()).run()
 
 
 if __name__ == "__main__":

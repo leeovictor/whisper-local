@@ -2,9 +2,18 @@
 
 Ditado por voz para Windows, 100% local, usando [openai/whisper](https://github.com/openai/whisper).
 
+## Jeito mais fácil: pacote pronto (sem instalar nada)
+
+1. Vá em **[Releases](https://github.com/leeovictor/whisper-local/releases)** e baixe o `WhisperLocal-<versão>-cpu.zip`.
+2. Descompacte numa pasta sua (por exemplo, `Documentos`).
+3. Abra **`Whisper Local.bat`**. Se quiser um atalho na Área de Trabalho, rode **`Criar atalho.bat`**.
+4. Na primeira vez aparece a tela de boas-vindas para escolher o modelo (o recomendado já vem marcado); ele é baixado uma única vez.
+
+O pacote traz um Python portátil com tudo dentro: não tem instalador e não precisa de administrador. É a versão para CPU; quem tem GPU NVIDIA ganha muito em velocidade usando o `setup.bat` (abaixo).
+
 ## Como usar
 
-1. Abra pelo atalho **Whisper Local** na Área de Trabalho (ou `Whisper Local.bat`). Uma bolinha com um microfone aparece na tela (cinza claro enquanto o modelo carrega).
+1. Abra pelo atalho **Whisper Local** na Área de Trabalho (ou `Whisper Local.bat`). Na primeira vez, escolha o modelo na tela de boas-vindas. Uma bolinha com um microfone aparece na tela (cinza claro enquanto o modelo carrega).
 2. Clique no campo onde quer escrever (Word, navegador, chat…).
 3. Aperte o atalho (padrão **Ctrl+Alt+Espaço**) ou clique na bolinha. Ela fica **vermelha** e pulsa enquanto grava.
 4. Aperte/clique de novo para parar. Um arco laranja gira enquanto transcreve, e o texto é colado onde está o foco.
@@ -59,3 +68,14 @@ Se a política da empresa bloquear o PowerShell com `-ExecutionPolicy Bypass`, o
 O ffmpeg não é necessário: o áudio vai do microfone direto para o Whisper.
 O texto é inserido via área de transferência + Ctrl+V; o conteúdo anterior da área de transferência é restaurado.
 Para colar em programas executados como administrador, rode o app como administrador também.
+
+## Gerar uma nova versão do pacote
+
+O GitHub Actions monta o pacote e publica a Release sozinho quando uma tag `v*` é enviada:
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Para montar localmente: `powershell -ExecutionPolicy Bypass -File scripts\build-package.ps1 -Version v1.0.0` (resultado em `dist\`).
